@@ -1,6 +1,6 @@
 # 0019. Accelerate Phases 5 and 6; first vehicle class and batch scale
 
-- Status: proposed
+- Status: accepted (2026-12-13, by merging Turnpoint #2)
 - Date: 2026-12-13
 
 ## Context
