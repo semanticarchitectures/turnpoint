@@ -17,6 +17,9 @@ sources (by `SOURCES.md` ID), the mapping to the Turnpoint plan model, and open 
   score report shape for `turnpoint.scenario` (decision 0013).
 - [`plugin-api.md`](plugin-api.md): the import-format plug-in registry
   and entry-point contract (decision 0014).
+- [`unmanned-plan-model.md`](unmanned-plan-model.md): plan model v3 for
+  uncrewed vehicles — vehicle catalog, autonomy envelope, lost-link and
+  contingency points, comms plan, envelope checks (Phase 5; draft).
 
 `fv-local-points-import.md` is not written and no importer exists for
 that file: no public documentation of its structure was found at all
