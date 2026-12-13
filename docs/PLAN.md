@@ -69,9 +69,9 @@ format maps to and from.
 | 2. Exchange | FAA aero data overlay; drawing and local point import with fidelity reports; KML, GeoJSON, GPX | Sample files import with a fidelity report and an agent uses the imported overlays | Done (2026-09-24) — see `scenarios/phase2-demo/`; FalconView drawing import is best-effort with documented assumptions (decision 0012); local points import and class airspace deferred (no public documentation / Phase 3, respectively) |
 | 3. Threat and terrain | Line-of-sight, masking, notional threats, MIL-STD-2525 symbols, plug-in API, scenario scorer | Two agent systems run one scenario and get comparable scores | Done (2026-09-26) — see `scenarios/phase3-demo/`; scorer checks terrain clearance, timing and threat exposure but not airspace (no class-airspace overlay exists yet, decision 0013); plug-in API covers import formats only (decision 0014) |
 | 4. Breadth | Track feeds, print products, chart updates, labeling, route file import, FalconView file writing if needed | Demand-driven; ranks below Phases 5–7 (decision 0018) | – |
-| 5. Unmanned plan model | Plan model extension for uncrewed vehicles: notional classes, autonomy envelope, lost-link and contingency points, launch and recovery, comms plan naming GMNS link types | An agent plans a notional uncrewed cargo resupply mission (the AKS program CONOPS: contested logistics for humanitarian assistance); the scorer checks envelope containment | Proposed (AKS baseline Sep–Dec 2027) |
-| 6. Batch planning and deconfliction | Many plans at once, deconflicted in space and time against each other and against airspace | A batch of concurrent plans is deconflicted deterministically and the scorer reports every conflict; batch size set by the AKS scale target | Proposed (Jan–Mar 2028) |
-| 7. AOC handoff over UCI | Plans exported as schema-valid UCI mapped to AOC-DFO message classes, carried over GMNS; tasking and status received back | A plan reaches the simulated AOC as valid UCI over a degraded network and the acknowledgment returns | Proposed (Mar–May 2028) |
+| 5. Unmanned plan model | Plan model extension for uncrewed vehicles: notional classes, autonomy envelope, lost-link and contingency points, launch and recovery, comms plan naming GMNS link types | An agent plans a notional uncrewed cargo resupply mission (the AKS program CONOPS: contested logistics for humanitarian assistance); the scorer checks envelope containment | Proposed; forecast 2026-12-14 to 2027-02-26 (decision 0019; AKS baseline Sep–Dec 2027). First class: notional cargo UAS |
+| 6. Batch planning and deconfliction | Many plans at once, deconflicted in space and time against each other and against airspace; airspace scoring added to the scorer | A batch of about 100 concurrent plans is deconflicted deterministically and the scorer reports every conflict, airspace included | Proposed; forecast 2027-03-01 to 2027-05-28 (decision 0019; AKS baseline Jan–Mar 2028) |
+| 7. AOC handoff over UCI | Plans exported as schema-valid UCI mapped to AOC-DFO message classes, carried over GMNS; tasking and status received back | A plan reaches the simulated AOC as valid UCI over a degraded network and the acknowledgment returns | Proposed (Mar–May 2028); not accelerated: gated on GMNS UCI profile (AKS ADR 0011, M2) and `sa-codecs` (AKS ADR 0008) |
 
 Estimate: Phases 0 and 1 in roughly 6 to 8 weeks elapsed with one architect at half-time
 directing an AI coding agent; Phase 2 roughly 2 to 4 more weeks. Judgment estimates only.
@@ -94,7 +94,10 @@ directing an AI coding agent; Phase 2 roughly 2 to 4 more weeks. Judgment estima
   outcome as `fv-local-points-import.md`. Deferred until documentation surfaces;
   Turnpoint's own route schema (`docs/specs/route-schema.md`) remains primary.
 - Relationship to ENCAP and the program office knowledge base: separate repos, one-directional use.
-- Decision 0018 open items: first notional vehicle classes; Phase 6 batch size (the AKS scale
-  target); Open Arsenal UCI schema license, recorded in `docs/THIRD_PARTY.md` before use.
+- Decision 0018 open items: Open Arsenal UCI schema license, recorded in `docs/THIRD_PARTY.md`
+  before use (needed by Phase 7). Closed by decision 0019: first vehicle class (notional cargo UAS)
+  and Phase 6 batch size (about 100 concurrent plans).
+- Phases 5–6 take one AKS review slot, after D1 work (decision 0019). If D1 needs the slot,
+  Turnpoint's forecast slips.
 - Trademark search on "Turnpoint" before the first tagged release.
 - Short export-control review before the first tagged release.
