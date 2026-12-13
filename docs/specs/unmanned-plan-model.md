@@ -1,6 +1,7 @@
 # Unmanned plan model (plan model v3) — Phase 5
 
 - Status: **draft, for review** (2026-12-13). No code is written until this spec is approved.
+  Kevin answered Q1–Q5 on 2026-12-13 (see [Decisions](#decisions-2026-12-13)).
 - Phase: 5, unmanned plan model (decision 0018; accelerated by decision 0019)
 - Extends: [`plan-model.md`](plan-model.md) (v0–v2), [`scenario-format.md`](scenario-format.md),
   [`route-schema.md`](route-schema.md)
@@ -60,7 +61,7 @@ not under `data/`, which is git-ignored. Each value carries a `"source": "notion
 note.
 
 **First and only class in Phase 5** (decision 0019). The values are proposed round numbers that
-don't describe any real aircraft. They need Kevin's approval (Q1):
+don't describe any real aircraft. Kevin approved them on 2026-12-13 (Q1):
 
 | `id` | cruise | range | endurance | reserve | ceiling | payload | modes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -108,8 +109,10 @@ further approval. It is what the AOC approves in Phase 7.
 - `floor_ft` and `ceiling_ft`: feet MSL, with `floor_ft < ceiling_ft`.
 - `window_start_min` and `window_end_min`: mission time (§2.4), with start < end.
 
-Geofences that cross the antimeridian, or contain a pole, are rejected at input with a named
-error (Q5).
+Geofence edges are great-circle arcs, which matches how legs are sampled. Any latitude and
+longitude is valid, including geofences that cross the antimeridian or contain a pole (§4). The
+one limit is that the geofence must fit within a hemisphere: every vertex must lie less than 90°
+from the geofence's center. A geofence that doesn't fit is rejected with a named error.
 
 ### 2.6 Lost-link behavior and contingency points
 
@@ -169,7 +172,7 @@ violation listed with its leg, sample or point. Samples use the existing great-c
 (`turnpoint.terrain._sampling.sample_path`) at `sample_interval_nm`, so terrain and envelope
 sampling agree.
 
-| Check | Rule | Severity (Q2) |
+| Check | Rule | Severity (Q2: any hard violation scores 0) |
 | --- | --- | --- |
 | `geofence` | Every turnpoint, every path sample, and every contingency point and site lies inside the geofence | Hard |
 | `altitude_block` | Every turnpoint altitude is within [`floor_ft`, `ceiling_ft`]. Vertices suffice, because altitude is linear along a leg (`plan-model.md` v1) | Hard |
@@ -181,12 +184,31 @@ sampling agree.
 | `launch_recovery` | §2.2 tolerances hold, and modes are supported by the class | Hard |
 | `contingency_reachable` | From every turnpoint, distance flown so far plus the direct distance to the nearest landing site (recovery, `divert` or `emergency_landing`) ≤ `max_range_nm` | Hard |
 | `lost_link_consistent` | The referenced point exists, and the required fields for the action are set | Hard |
-| `comms_coverage` | Legs or samples outside every LOS coverage radius when no satellite link is in the plan | Informational only in Phase 5 (Q3) |
+| `comms_coverage` | Legs or samples outside every LOS coverage radius when no satellite link is in the plan | Informational only in Phase 5 (Q3, accepted) |
 
-Point-in-polygon is the even-odd (ray-casting) rule applied to (lon, lat) pairs. This is planar and
-approximate. It is acceptable for envelopes of theater size away from the poles and antimeridian,
-and that limit is stated in the report and in code. A published reference goes in `SOURCES.md` with
-the implementation, and the tests use hand-checked polygons.
+**Point-in-polygon works at every latitude and longitude.** Turnpoint projects the geofence and the
+test points with a **gnomonic projection** centered on the geofence's center: the normalized mean of
+its vertices' unit vectors on the sphere. A gnomonic projection maps every great circle to a
+straight line. Geofence edges are great-circle arcs, so in the projected plane the geofence is an
+ordinary straight-edged polygon, and the even-odd (ray-casting) rule there gives an exact answer.
+Points on an edge count as inside.
+
+- **Why the poles and antimeridian need no special handling.** The test runs on unit vectors and
+  projected coordinates, never on raw (lon, lat) differences, so neither ±180° nor a pole is a
+  singularity.
+- **Why the hemisphere limit.** The gnomonic projection is defined only within 90° of its center.
+  That is the reason for the hemisphere limit in §2.5. A point more than 90° from the center is
+  outside the geofence by definition.
+- **Ellipsoid.** The test uses a spherical earth. Turnpoint's distances stay on the WGS84 geodesic
+  (S-005). The difference between a great-circle edge and a geodesic edge is too small to matter
+  for containment at the 1 nm sampling interval, and the report says so.
+- **Nesting** (§5, `max_envelope`) uses the same projection, centered on the outer geofence: all
+  inner vertices inside, and no edge crossings.
+- **Source:** J. P. Snyder, *Map Projections — A Working Manual*, USGS Professional Paper 1395
+  (1987), gnomonic projection. It is public domain and gets an entry in `SOURCES.md` with the
+  implementation. Tests cover a geofence across the antimeridian, a geofence containing the North
+  Pole, a geofence containing the South Pole, points on edges and vertices, and a geofence rejected
+  by the hemisphere limit, each hand-checked.
 
 ## 5. Scenario and scorer
 
@@ -204,10 +226,9 @@ the implementation, and the tests use hand-checked polygons.
 `deliveries_made` and `deliveries_required`. The existing axes (terrain, threat, timing) are
 unchanged and use the vehicle's cruise speed as `groundspeed_kt`.
 
-**Recommendation (Q2):** any hard envelope violation scores 0, the same as missing the objective
+**Q2, accepted:** any hard envelope violation scores 0, the same as missing the objective
 (decision 0013). The envelope is what a human approves, so a plan that breaks it is not a worse
-plan. It is not an approvable plan. The alternative is a fixed penalty per violated check, in the
-style of the existing rubric.
+plan. It is not an approvable plan. The report still lists every violation.
 
 The phase demo is `scenarios/phase5-demo/`: a notional cargo resupply from a launch site to two
 delivery points and back. The scenario is a representative vignette using public terrain data
@@ -237,11 +258,15 @@ One slice in review at a time, under the AKS review rule (decision 0019):
 - **GMNS.** The link-type names in §2.7 come from GMNS. If GMNS adds an airborne relay link type
   (the AKS vision names air-launched UAS relays), §2.7 adds it by amendment.
 
-## Open questions for Kevin
+## Decisions (2026-12-13)
 
-- **Q1. Notional values** for `NOTIONAL-CARGO-UAS-A` (§1): approve, or give others.
-- **Q2. Envelope breach scoring:** score 0 (recommended), or a fixed penalty per check.
-- **Q3. Comms coverage:** informational in Phase 5 (recommended), or scored now.
-- **Q4. Time:** mission-relative minutes in Phase 5, with UTC deferred to Phase 7 (recommended).
-- **Q5. Geometry limits:** reject antimeridian- or pole-crossing geofences in Phase 5
-  (recommended), or support them now with a geodesic polygon test.
+Kevin's answers:
+
+- **Q1. Vehicle values:** approved as in §1.
+- **Q2. Envelope breach:** any hard violation scores 0.
+- **Q3. Comms coverage:** informational in Phase 5.
+- **Q4. Time:** mission-relative minutes in Phase 5. UTC is deferred to Phase 7.
+- **Q5. Geometry:** Kevin accepted the Phase 5 restriction reluctantly and noted that handling all
+  latitudes and longitudes shouldn't be much work. It isn't, so the restriction is dropped. §4 uses
+  a gnomonic projection that works everywhere, and the only limit left is that a geofence must fit
+  within a hemisphere.
