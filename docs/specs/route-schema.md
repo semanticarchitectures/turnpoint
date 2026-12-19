@@ -16,7 +16,8 @@ for the model this schema encodes.
     "name": {"type": "string", "minLength": 1},
     "lat": {"type": "number", "minimum": -90, "maximum": 90},
     "lon": {"type": "number", "minimum": -180, "maximum": 180},
-    "altitude_ft": {"type": ["number", "null"], "default": null}
+    "altitude_ft": {"type": ["number", "null"], "default": null},
+    "action": {"enum": ["deliver", null], "default": null}
   },
   "required": ["name", "lat", "lon"],
   "additionalProperties": false
@@ -54,7 +55,16 @@ for the model this schema encodes.
       "minItems": 2
     },
     "created_at": {"type": "string", "format": "date-time"},
-    "updated_at": {"type": "string", "format": "date-time"}
+    "updated_at": {"type": "string", "format": "date-time"},
+    "vehicle_class_id": {"type": ["string", "null"], "pattern": "^NOTIONAL-", "default": null},
+    "payload_lb": {"type": ["number", "null"], "minimum": 0, "default": null},
+    "launch": {"oneOf": [{"$ref": "#/definitions/site"}, {"type": "null"}], "default": null},
+    "recovery": {"oneOf": [{"$ref": "#/definitions/site"}, {"type": "null"}], "default": null},
+    "departure_min": {"type": ["number", "null"], "default": null},
+    "envelope": {"oneOf": [{"$ref": "#/definitions/envelope"}, {"type": "null"}], "default": null},
+    "contingency_points": {"type": "array", "items": {"$ref": "#/definitions/contingency_point"}, "default": []},
+    "lost_link": {"oneOf": [{"$ref": "#/definitions/lost_link"}, {"type": "null"}], "default": null},
+    "comms_plan": {"type": "array", "items": {"$ref": "#/definitions/comms_link"}, "default": []}
   },
   "required": ["id", "name", "turnpoints", "created_at", "updated_at"],
   "additionalProperties": false
@@ -82,6 +92,101 @@ for the model this schema encodes.
   "additionalProperties": false
 }
 ```
+
+## Uncrewed plan elements (plan model v3, decision 0020)
+
+Semantics and the rules that relate one element to another are in
+[`unmanned-plan-model.md`](unmanned-plan-model.md) §2 and §4. Input is parsed
+strictly by `turnpoint.core.uncrewed.*_from_dict`; output is
+`dataclasses.asdict`. Altitudes are feet MSL; times are mission minutes after
+the scenario epoch T0.
+
+```json
+{
+  "site": {
+    "type": "object",
+    "properties": {
+      "name": {"type": "string", "minLength": 1},
+      "lat": {"type": "number", "minimum": -90, "maximum": 90},
+      "lon": {"type": "number", "minimum": -180, "maximum": 180},
+      "elevation_ft": {"type": "number"},
+      "mode": {"enum": ["vtol", "runway"]}
+    },
+    "required": ["name", "lat", "lon", "elevation_ft", "mode"],
+    "additionalProperties": false
+  },
+  "envelope": {
+    "type": "object",
+    "properties": {
+      "geofence": {
+        "type": "array",
+        "items": {"type": "array", "prefixItems": [{"type": "number", "minimum": -90, "maximum": 90}, {"type": "number", "minimum": -180, "maximum": 180}], "minItems": 2, "maxItems": 2},
+        "minItems": 4,
+        "description": "Closed ring of [lat, lon]; great-circle edges; within a hemisphere"
+      },
+      "floor_ft": {"type": "number"},
+      "ceiling_ft": {"type": "number"},
+      "window_start_min": {"type": "number"},
+      "window_end_min": {"type": "number"}
+    },
+    "required": ["geofence", "floor_ft", "ceiling_ft", "window_start_min", "window_end_min"],
+    "additionalProperties": false
+  },
+  "contingency_point": {
+    "type": "object",
+    "properties": {
+      "name": {"type": "string", "minLength": 1},
+      "lat": {"type": "number", "minimum": -90, "maximum": 90},
+      "lon": {"type": "number", "minimum": -180, "maximum": 180},
+      "altitude_ft": {"type": "number"},
+      "kind": {"enum": ["loiter", "divert", "emergency_landing"]}
+    },
+    "required": ["name", "lat", "lon", "altitude_ft", "kind"],
+    "additionalProperties": false
+  },
+  "lost_link": {
+    "type": "object",
+    "properties": {
+      "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+      "action": {"enum": ["continue", "loiter_then_return", "proceed_to_point"]},
+      "point": {"type": ["string", "null"], "default": null},
+      "loiter_min": {"type": ["number", "null"], "exclusiveMinimum": 0, "default": null}
+    },
+    "required": ["timeout_s", "action"],
+    "additionalProperties": false
+  },
+  "comms_link": {
+    "type": "object",
+    "properties": {
+      "link_type": {"enum": ["GEO_Satellite", "LEO_Satellite", "Line_Of_Sight"]},
+      "primary": {"type": "boolean"},
+      "ground_station": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "lat": {"type": "number", "minimum": -90, "maximum": 90},
+              "lon": {"type": "number", "minimum": -180, "maximum": 180}
+            },
+            "required": ["name", "lat", "lon"],
+            "additionalProperties": false
+          },
+          {"type": "null"}
+        ],
+        "default": null
+      },
+      "coverage_radius_nm": {"type": ["number", "null"], "exclusiveMinimum": 0, "default": null}
+    },
+    "required": ["link_type", "primary"],
+    "additionalProperties": false
+  }
+}
+```
+
+Per-action and per-link-type requirements (for example `point` with
+`proceed_to_point`, `ground_station` with `Line_Of_Sight`) and "exactly one
+primary link" are enforced by the parsers, not expressed in the schema.
 
 ## Meta block
 

@@ -142,6 +142,14 @@ whatever `Overlay`(s) it produces:
 A `FidelityIssue` is `item: str` (what was affected — a name, index or
 other identifier from the source file) and `reason: str` (why).
 
+## v3 additions
+
+Uncrewed vehicles: the vehicle catalog, `Turnpoint.action`, and the optional
+`Plan` fields for launch and recovery, mission time, the autonomy envelope,
+contingency points, lost-link behavior and the comms plan. Specified in
+[`unmanned-plan-model.md`](unmanned-plan-model.md) and recorded in decision
+0020. All additions are optional and backward compatible.
+
 ## Open gaps
 
 - No units-of-measure abstraction: altitude is hardcoded feet, distance

@@ -21,6 +21,13 @@ from pathlib import Path
 from typing import Any
 
 from turnpoint.core.route import Route, Turnpoint
+from turnpoint.core.uncrewed import (
+    AutonomyEnvelope,
+    CommsLink,
+    ContingencyPoint,
+    LostLinkBehavior,
+    Site,
+)
 from turnpoint.store.db import connect
 
 Clock = Callable[[], datetime]
@@ -46,6 +53,23 @@ class Plan:
     turnpoints: list[Turnpoint]
     created_at: str
     updated_at: str
+    # Plan model v3, uncrewed elements (docs/specs/unmanned-plan-model.md
+    # section 2, decision 0020). All optional: a plan with no
+    # vehicle_class_id is a crewed or legacy plan. Persisted from slice 2
+    # (store migration); until then the store always returns the defaults.
+    vehicle_class_id: str | None = None
+    payload_lb: float | None = None
+    launch: Site | None = None
+    recovery: Site | None = None
+    departure_min: float | None = None
+    envelope: AutonomyEnvelope | None = None
+    contingency_points: tuple[ContingencyPoint, ...] = ()
+    lost_link: LostLinkBehavior | None = None
+    comms_plan: tuple[CommsLink, ...] = ()
+
+    @property
+    def is_uncrewed(self) -> bool:
+        return self.vehicle_class_id is not None
 
 
 @dataclass(frozen=True)

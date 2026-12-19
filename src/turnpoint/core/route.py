@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from turnpoint.core.uncrewed import TURNPOINT_ACTIONS, TurnpointAction
 from turnpoint.geodesy import METERS_PER_NM, range_bearing
 
 
@@ -19,6 +20,13 @@ class Turnpoint:
     lat: float
     lon: float
     altitude_ft: float | None = None
+    # Plan model v3 (docs/specs/unmanned-plan-model.md section 2.3): "deliver"
+    # marks where cargo is released or landed. None for an ordinary turnpoint.
+    action: TurnpointAction | None = None
+
+    def __post_init__(self) -> None:
+        if self.action is not None and self.action not in TURNPOINT_ACTIONS:
+            raise ValueError(f"turnpoint {self.name}: unknown action {self.action!r}")
 
 
 @dataclass(frozen=True)
