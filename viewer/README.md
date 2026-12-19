@@ -31,6 +31,16 @@ Query params:
   ring plus a MIL-STD-2525 symbol from its `sidc` (a plain marker if it
   has none) with its name labeled underneath, so a notional threat never
   reads as a flight plan or overlay.
+- An **uncrewed plan** (one with a `vehicle_class_id`, plan model v3) also
+  shows its autonomy envelope as a dashed green outline with a light fill,
+  labeled with its altitude block and time window; launch and recovery sites
+  as white circles ringed in green; contingency points colored by kind
+  (amber loiter, teal divert, red emergency landing); and `deliver`
+  turnpoints as larger violet markers. Geofence edges are great-circle arcs
+  drawn as straight Mercator lines (display only). Longitudes are unwrapped so
+  a geofence across the antimeridian draws as one shape. A geofence that
+  contains a pole is drawn as an outline with no fill, and the status line
+  says why, because Web Mercator cannot show that area.
 - `airspace` — a `lat,lon,radius_nm` spatial query for real FAA class
   airspace (decision 0017), plus `airspace_shapefile_source` (the `.shp`
   filename under `data/`) and `airspace_nasr_cycle` (required, never

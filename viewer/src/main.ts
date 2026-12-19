@@ -19,12 +19,43 @@ interface Turnpoint {
   lat: number;
   lon: number;
   altitude_ft: number | null;
+  action: "deliver" | null;
+}
+
+// Plan model v3, uncrewed elements (docs/specs/unmanned-plan-model.md).
+interface Site {
+  name: string;
+  lat: number;
+  lon: number;
+  elevation_ft: number;
+  mode: string;
+}
+
+interface AutonomyEnvelope {
+  geofence: [number, number][]; // closed ring of (lat, lon) pairs
+  floor_ft: number;
+  ceiling_ft: number;
+  window_start_min: number;
+  window_end_min: number;
+}
+
+interface ContingencyPoint {
+  name: string;
+  lat: number;
+  lon: number;
+  altitude_ft: number;
+  kind: "loiter" | "divert" | "emergency_landing";
 }
 
 interface Plan {
   id: string;
   name: string;
   turnpoints: Turnpoint[];
+  vehicle_class_id: string | null;
+  launch: Site | null;
+  recovery: Site | null;
+  envelope: AutonomyEnvelope | null;
+  contingency_points: ContingencyPoint[];
 }
 
 interface Leg {
@@ -167,7 +198,11 @@ function renderPlan(plan: Plan, legs: Leg[]): [number, number][] {
       type: "FeatureCollection",
       features: plan.turnpoints.map((tp) => ({
         type: "Feature",
-        properties: { name: tp.name, altitude_ft: tp.altitude_ft },
+        properties: {
+          name: tp.action === "deliver" ? `${tp.name} (deliver)` : tp.name,
+          altitude_ft: tp.altitude_ft,
+          deliver: tp.action === "deliver",
+        },
         geometry: { type: "Point", coordinates: [tp.lon, tp.lat] },
       })),
     },
@@ -177,8 +212,8 @@ function renderPlan(plan: Plan, legs: Leg[]): [number, number][] {
     type: "circle",
     source: "route-points",
     paint: {
-      "circle-radius": 6,
-      "circle-color": "#dc2626",
+      "circle-radius": ["case", ["get", "deliver"], 8, 6] as ExpressionSpecification,
+      "circle-color": ["case", ["get", "deliver"], "#7c3aed", "#dc2626"] as ExpressionSpecification,
       "circle-stroke-width": 2,
       "circle-stroke-color": "#ffffff",
     },
@@ -226,6 +261,149 @@ function renderPlan(plan: Plan, legs: Leg[]): [number, number][] {
   });
 
   return coordinates;
+}
+
+// Uncrewed plan elements (plan model v3). Visual only: every check of
+// containment, reachability and limits is done by the API (decision 0003).
+//
+// The geofence's edges are great-circle arcs; they are drawn here as
+// straight lines in Web Mercator, which is a display approximation only.
+// Longitudes are unwrapped vertex to vertex (each step taken the short way,
+// so +-360 where needed) so a geofence across the antimeridian draws as one
+// shape instead of a band across the map. A ring that still ends 360 degrees
+// from where it started winds around a pole: Mercator cannot show that area,
+// so it is drawn as an outline with no fill and the status line says so.
+function unwrapRing(ring: [number, number][]): { coords: [number, number][]; aroundPole: boolean } {
+  const coords: [number, number][] = [];
+  let prevLon = ring[0][1];
+  for (const [lat, lon] of ring) {
+    let l = lon;
+    while (l - prevLon > 180) l -= 360;
+    while (l - prevLon < -180) l += 360;
+    coords.push([l, lat]);
+    prevLon = l;
+  }
+  const aroundPole = Math.abs(coords[coords.length - 1][0] - coords[0][0]) > 180;
+  return { coords, aroundPole };
+}
+
+const CONTINGENCY_COLORS: Record<ContingencyPoint["kind"], string> = {
+  loiter: "#d97706",
+  divert: "#0d9488",
+  emergency_landing: "#b91c1c",
+};
+
+function renderUncrewed(plan: Plan): { coordinates: [number, number][]; notes: string[] } {
+  const coordinates: [number, number][] = [];
+  const notes: string[] = [];
+
+  if (plan.envelope) {
+    const { coords, aroundPole } = unwrapRing(plan.envelope.geofence);
+    coordinates.push(...coords);
+    const label =
+      `Envelope ${Math.round(plan.envelope.floor_ft)}–${Math.round(plan.envelope.ceiling_ft)} ft MSL · ` +
+      `T+${plan.envelope.window_start_min}–${plan.envelope.window_end_min} min`;
+    map.addSource("envelope-outline", {
+      type: "geojson",
+      data: { type: "Feature", properties: { label }, geometry: { type: "LineString", coordinates: coords } },
+    });
+    if (!aroundPole) {
+      map.addSource("envelope-fill", {
+        type: "geojson",
+        data: { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [coords] } },
+      });
+      map.addLayer({
+        id: "envelope-fill",
+        type: "fill",
+        source: "envelope-fill",
+        paint: { "fill-color": "#16a34a", "fill-opacity": 0.08 },
+      });
+    } else {
+      notes.push("geofence contains a pole: outline only (Mercator cannot show its area)");
+    }
+    map.addLayer({
+      id: "envelope-outline",
+      type: "line",
+      source: "envelope-outline",
+      paint: { "line-color": "#16a34a", "line-width": 2.5, "line-dasharray": [4, 2] },
+    });
+    map.addLayer({
+      id: "envelope-label",
+      type: "symbol",
+      source: "envelope-outline",
+      layout: { "text-field": ["get", "label"], "text-size": 11, "symbol-placement": "line" },
+      paint: textHalo("#16a34a"),
+    });
+  }
+
+  const sites: Feature<Geometry>[] = [];
+  for (const [role, site] of [
+    ["Launch", plan.launch],
+    ["Recovery", plan.recovery],
+  ] as const) {
+    if (site) {
+      sites.push({
+        type: "Feature",
+        properties: { label: `${role}: ${site.name} (${site.mode})` },
+        geometry: { type: "Point", coordinates: [site.lon, site.lat] },
+      });
+      coordinates.push([site.lon, site.lat]);
+    }
+  }
+  const points: Feature<Geometry>[] = plan.contingency_points.map((p) => {
+    coordinates.push([p.lon, p.lat]);
+    return {
+      type: "Feature",
+      properties: { label: `${p.name} (${p.kind.replace("_", " ")})`, color: CONTINGENCY_COLORS[p.kind] },
+      geometry: { type: "Point", coordinates: [p.lon, p.lat] },
+    };
+  });
+  if (sites.length > 0) {
+    map.addSource("uncrewed-sites", { type: "geojson", data: { type: "FeatureCollection", features: sites } });
+    map.addLayer({
+      id: "uncrewed-sites",
+      type: "circle",
+      source: "uncrewed-sites",
+      paint: {
+        "circle-radius": 9,
+        "circle-color": "#ffffff",
+        "circle-stroke-width": 3,
+        "circle-stroke-color": "#16a34a",
+      },
+    });
+    map.addLayer({
+      id: "uncrewed-site-labels",
+      type: "symbol",
+      source: "uncrewed-sites",
+      layout: { "text-field": ["get", "label"], "text-size": 11, "text-offset": [0, -1.6], "text-anchor": "bottom" },
+      paint: textHalo("#16a34a"),
+    });
+  }
+  if (points.length > 0) {
+    map.addSource("contingency-points", {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: points },
+    });
+    map.addLayer({
+      id: "contingency-points",
+      type: "circle",
+      source: "contingency-points",
+      paint: {
+        "circle-radius": 5,
+        "circle-color": ["get", "color"] as ExpressionSpecification,
+        "circle-stroke-width": 2,
+        "circle-stroke-color": "#ffffff",
+      },
+    });
+    map.addLayer({
+      id: "contingency-point-labels",
+      type: "symbol",
+      source: "contingency-points",
+      layout: { "text-field": ["get", "label"], "text-size": 10, "text-offset": [0, 1.2], "text-anchor": "top" },
+      paint: textHalo("#374151"),
+    });
+  }
+  return { coordinates, notes };
 }
 
 // Overlay geometry is styled distinctly from the route (amber/violet/teal
@@ -606,6 +784,11 @@ async function loadAll(): Promise<void> {
       const data = await fetchJSON<PlanResponse>(`/plans/${encodeURIComponent(planId)}`);
       allCoordinates.push(...renderPlan(data.plan, data.legs));
       statusParts.push(`Plan "${data.plan.name}" — ${data.legs.length} leg(s)`);
+      if (data.plan.vehicle_class_id) {
+        const uncrewed = renderUncrewed(data.plan);
+        allCoordinates.push(...uncrewed.coordinates);
+        statusParts.push(`uncrewed: ${data.plan.vehicle_class_id}`, ...uncrewed.notes);
+      }
     } catch (err) {
       statusParts.push(`Failed to load plan: ${(err as Error).message}`);
     }

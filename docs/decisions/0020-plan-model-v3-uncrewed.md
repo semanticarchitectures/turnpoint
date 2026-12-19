@@ -1,6 +1,6 @@
 # 0020. Plan model v3: uncrewed vehicles, envelopes and contingencies
 
-- Status: proposed
+- Status: accepted (2026-12-19, by merging Turnpoint #4)
 - Date: 2026-12-19
 
 ## Context
@@ -55,7 +55,8 @@ answers imply. It is implementation slice 1 of the spec (§6).
   equality will see them.
 - The store does not persist v3 fields until slice 2 adds a `schema_version` migration and the MCP
   and REST tools (spec §3). Until then a `Plan` read from the store always has the defaults. MCP and
-  REST do not accept `action` on input yet, so it cannot be dropped silently.
+  REST do not accept `action` on input yet, so it cannot be dropped silently. *(Done in slice 2:
+  store migration 4.)*
 - `SOURCES.md` S-021 (Snyder 1987) is cited from general knowledge for the unit-vector helpers,
   whose tests are exact by construction. Slice 3 must read the projection formulas from the text
   itself before implementing them.

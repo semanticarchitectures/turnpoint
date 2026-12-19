@@ -73,6 +73,27 @@ MIGRATIONS: list[str] = [
         created_at TEXT NOT NULL
     );
     """,
+    # 4: plan model v3, uncrewed elements (docs/specs/unmanned-plan-model.md
+    # section 2, decision 0020). Additive: existing rows get NULL action and
+    # no plan_uncrewed row (a crewed or legacy plan). Nested elements are JSON
+    # in the shape of docs/specs/route-schema.md, like overlays' features_json;
+    # they are always read and written whole.
+    """
+    ALTER TABLE turnpoints ADD COLUMN action TEXT;
+
+    CREATE TABLE plan_uncrewed (
+        plan_id TEXT PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
+        vehicle_class_id TEXT,
+        payload_lb REAL,
+        launch_json TEXT,
+        recovery_json TEXT,
+        departure_min REAL,
+        envelope_json TEXT,
+        contingency_points_json TEXT NOT NULL DEFAULT '[]',
+        lost_link_json TEXT,
+        comms_plan_json TEXT NOT NULL DEFAULT '[]'
+    );
+    """,
 ]
 
 

@@ -18,6 +18,13 @@ from turnpoint.aero import get_navaid as _get_navaid
 from turnpoint.aero import list_airports_near as _list_airports_near
 from turnpoint.aero import list_class_airspace_near as _list_class_airspace_near
 from turnpoint.core import Route, Turnpoint, fidelity_report_dict, meta
+from turnpoint.core.uncrewed import (
+    comms_plan_from_list,
+    contingency_point_from_dict,
+    envelope_from_dict,
+    lost_link_from_dict,
+    site_from_dict,
+)
 from turnpoint.formats import get_importer as _get_importer
 from turnpoint.formats import list_importers as _list_importers
 from turnpoint.geodesy import METERS_PER_NM
@@ -48,16 +55,32 @@ _threat_store = open_default_threat_store()
 
 
 def _turnpoints_from_dicts(turnpoints: list[dict[str, Any]]) -> list[Turnpoint]:
-    """Parse ``{"name", "lat", "lon", "altitude_ft"}`` dicts into Turnpoints."""
+    """Parse ``{"name", "lat", "lon", "altitude_ft", "action"}`` dicts into Turnpoints.
+
+    ``altitude_ft`` and ``action`` are optional; ``action`` is ``"deliver"``
+    or null (plan model v3, docs/specs/unmanned-plan-model.md section 2.3).
+    """
     return [
         Turnpoint(
             str(t["name"]),
             float(t["lat"]),
             float(t["lon"]),
             None if t.get("altitude_ft") is None else float(t["altitude_ft"]),
+            t.get("action"),
         )
         for t in turnpoints
     ]
+
+
+def _plan_meta(plan: Any) -> dict[str, Any]:
+    """meta(), naming the vehicle catalog version when the plan uses one."""
+    if plan.vehicle_class_id is None:
+        return meta()
+    return meta(vehicle_catalog_version=_store.catalog.catalog_version)
+
+
+def _plan_out(plan: Any) -> dict[str, Any]:
+    return {"plan": asdict(plan), "meta": _plan_meta(plan)}
 
 
 @mcp.tool()
@@ -111,13 +134,13 @@ def create_plan(name: str, turnpoints: list[dict[str, Any]], actor: str) -> dict
     """Create and persist a plan (docs/specs/plan-model.md).
 
     Each turnpoint is ``{"name": str, "lat": float, "lon": float,
-    "altitude_ft": float | None}``. ``actor`` is required and recorded on
-    the plan's provenance event — never inferred.
+    "altitude_ft": float | None, "action": "deliver" | None}``. ``actor``
+    is required and recorded on the plan's provenance event — never inferred.
     """
     plan = _store.create_plan(
         name, _turnpoints_from_dicts(turnpoints), actor=actor, tool_call="create_plan"
     )
-    return {"plan": asdict(plan), "meta": meta()}
+    return _plan_out(plan)
 
 
 @mcp.tool()
@@ -125,7 +148,141 @@ def get_plan(plan_id: str) -> dict[str, Any]:
     """Fetch a persisted plan by id, with its computed legs."""
     plan = _store.get_plan(plan_id)
     legs = _store.to_route(plan_id).legs()
-    return {"plan": asdict(plan), "legs": [leg.__dict__ for leg in legs], "meta": meta()}
+    return {"plan": asdict(plan), "legs": [leg.__dict__ for leg in legs], "meta": _plan_meta(plan)}
+
+
+# -- uncrewed plan elements (plan model v3; docs/specs/unmanned-plan-model.md
+# sections 2-3, decision 0020). Every value is notional (AGENTS.md section 2).
+# Each setter replaces one element whole (null clears it), records the actor
+# and tool call as a provenance event, and returns the plan. Turnpoint plans;
+# it never commands a vehicle (decision 0018).
+
+
+@mcp.tool()
+def list_vehicle_classes() -> dict[str, Any]:
+    """The notional vehicle classes a plan may name, and the catalog version."""
+    cat = _store.catalog
+    return {
+        "vehicle_classes": [asdict(vc) for vc in cat.classes],
+        "meta": meta(vehicle_catalog_version=cat.catalog_version),
+    }
+
+
+@mcp.tool()
+def get_vehicle_class(vehicle_class_id: str) -> dict[str, Any]:
+    """One notional vehicle class: speeds, range, endurance, reserve, ceiling,
+    payload and launch/recovery modes. All values are notional."""
+    cat = _store.catalog
+    return {
+        "vehicle_class": asdict(cat.get(vehicle_class_id)),
+        "meta": meta(vehicle_catalog_version=cat.catalog_version),
+    }
+
+
+@mcp.tool()
+def set_plan_vehicle(
+    plan_id: str, vehicle_class_id: str | None, payload_lb: float | None, actor: str
+) -> dict[str, Any]:
+    """Name the plan's vehicle class (from list_vehicle_classes) and payload in
+    pounds. Null vehicle_class_id makes the plan crewed/legacy again."""
+    plan = _store.set_vehicle(
+        plan_id, vehicle_class_id, payload_lb, actor=actor, tool_call="set_plan_vehicle"
+    )
+    return _plan_out(plan)
+
+
+@mcp.tool()
+def set_plan_launch_recovery(
+    plan_id: str, launch: dict[str, Any] | None, recovery: dict[str, Any] | None, actor: str
+) -> dict[str, Any]:
+    """Set launch and recovery sites: each ``{"name", "lat", "lon",
+    "elevation_ft", "mode"}`` with mode ``"vtol"`` or ``"runway"``, or null.
+    The route should start within 1 nm of launch and end within 1 nm of
+    recovery; that is checked by the envelope checks, not here."""
+    plan = _store.set_launch_recovery(
+        plan_id,
+        None if launch is None else site_from_dict(launch),
+        None if recovery is None else site_from_dict(recovery),
+        actor=actor,
+        tool_call="set_plan_launch_recovery",
+    )
+    return _plan_out(plan)
+
+
+@mcp.tool()
+def set_plan_envelope(plan_id: str, envelope: dict[str, Any] | None, actor: str) -> dict[str, Any]:
+    """Set the autonomy envelope the AOC would approve: ``{"geofence":
+    [[lat, lon], ...] (closed ring, great-circle edges, any latitude and
+    longitude, must fit within a hemisphere), "floor_ft", "ceiling_ft" (feet
+    MSL), "window_start_min", "window_end_min" (minutes after the scenario
+    epoch T0)}``, or null to clear."""
+    plan = _store.set_envelope(
+        plan_id,
+        None if envelope is None else envelope_from_dict(envelope),
+        actor=actor,
+        tool_call="set_plan_envelope",
+    )
+    return _plan_out(plan)
+
+
+@mcp.tool()
+def set_plan_departure(plan_id: str, departure_min: float | None, actor: str) -> dict[str, Any]:
+    """Set the planned departure, in minutes after the scenario epoch T0
+    (never wall-clock time), or null to clear."""
+    plan = _store.set_departure(plan_id, departure_min, actor=actor, tool_call="set_plan_departure")
+    return _plan_out(plan)
+
+
+@mcp.tool()
+def add_contingency_point(plan_id: str, point: dict[str, Any], actor: str) -> dict[str, Any]:
+    """Add a contingency point ``{"name", "lat", "lon", "altitude_ft", "kind"}``,
+    kind ``"loiter"``, ``"divert"`` or ``"emergency_landing"``. Names are
+    unique within a plan; divert and emergency_landing points count as
+    landing sites for reachability."""
+    plan = _store.add_contingency_point(
+        plan_id, contingency_point_from_dict(point), actor=actor, tool_call="add_contingency_point"
+    )
+    return _plan_out(plan)
+
+
+@mcp.tool()
+def remove_contingency_point(plan_id: str, name: str, actor: str) -> dict[str, Any]:
+    """Remove the named contingency point from the plan."""
+    plan = _store.remove_contingency_point(
+        plan_id, name, actor=actor, tool_call="remove_contingency_point"
+    )
+    return _plan_out(plan)
+
+
+@mcp.tool()
+def set_lost_link_behavior(
+    plan_id: str, lost_link: dict[str, Any] | None, actor: str
+) -> dict[str, Any]:
+    """Set lost-link behavior ``{"timeout_s", "action", "point", "loiter_min"}``:
+    action ``"continue"`` (no point), ``"proceed_to_point"`` (point = a
+    contingency point name) or ``"loiter_then_return"`` (point and
+    loiter_min); or null to clear. Turnpoint records this behavior; it does
+    not simulate or command it."""
+    plan = _store.set_lost_link(
+        plan_id,
+        None if lost_link is None else lost_link_from_dict(lost_link),
+        actor=actor,
+        tool_call="set_lost_link_behavior",
+    )
+    return _plan_out(plan)
+
+
+@mcp.tool()
+def set_comms_plan(plan_id: str, comms_plan: list[dict[str, Any]], actor: str) -> dict[str, Any]:
+    """Set the comms plan: a list of ``{"link_type", "primary",
+    "ground_station", "coverage_radius_nm"}`` with link_type one of GMNS's
+    ``"GEO_Satellite"``, ``"LEO_Satellite"``, ``"Line_Of_Sight"`` (the last
+    needs ground_station ``{"name", "lat", "lon"}`` and coverage_radius_nm).
+    Exactly one link is primary; an empty list clears."""
+    plan = _store.set_comms_plan(
+        plan_id, list(comms_plan_from_list(comms_plan)), actor=actor, tool_call="set_comms_plan"
+    )
+    return _plan_out(plan)
 
 
 @mcp.tool()

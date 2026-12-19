@@ -162,8 +162,19 @@ tools, mirrored over REST:
 | `set_comms_plan(plan_id, comms_plan, actor)` | §2.7 |
 | `check_envelope(plan_id, sample_interval_nm=1.0)` | Runs §4 alone and returns `EnvelopeReport` |
 
-The existing `create_plan` and `add_turnpoint` accept the optional `action` field. Storage is a
-`schema_version` migration in `src/turnpoint/store/db.py`, and existing rows keep NULLs.
+The existing `create_plan` accepts the optional `action` field on each turnpoint, over MCP and
+REST. (This spec first said `add_turnpoint` too, but that is a store operation with no MCP tool;
+exposing turnpoint editing over MCP is a separate gap, recorded in `docs/PLAN.md` open items.)
+Storage is store migration 4 in `src/turnpoint/store/db.py`: an `action` column on `turnpoints`
+and a `plan_uncrewed` table holding the nested elements as JSON in their wire shapes. Existing rows
+keep NULLs and read as crewed plans.
+
+`check_envelope` is implemented in slice 3 with the checks it runs (§4).
+
+REST mirrors the tools: `GET /vehicles`, `GET /vehicles/{id}`, and on `/plans/{id}`:
+`PUT vehicle`, `PUT launch-recovery`, `PUT envelope`, `PUT departure`,
+`POST contingency-points`, `DELETE contingency-points/{name}?actor=`, `PUT lost-link`,
+`PUT comms-plan`. Bad input returns 400 and an unknown plan, class or point returns 404.
 
 ## 4. Envelope checks
 
