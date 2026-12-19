@@ -1,0 +1,18 @@
+{
+  "catalog_version": "1.0.0",
+  "notice": "Notional vehicle classes for planning tests only. Not for operational use. No value describes a real aircraft (AGENTS.md section 2).",
+  "classes": [
+    {
+      "id": "NOTIONAL-CARGO-UAS-A",
+      "name": "Notional cargo UAS A",
+      "cruise_speed_kt": 100,
+      "max_range_nm": 300,
+      "endurance_min": 240,
+      "reserve_min": 30,
+      "service_ceiling_ft": 10000,
+      "max_payload_lb": 200,
+      "launch_recovery_modes": ["vtol"],
+      "source": "notional (decisions 0019, 0020; values approved 2026-12-13)"
+    }
+  ]
+}

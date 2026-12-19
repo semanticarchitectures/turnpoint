@@ -1,7 +1,7 @@
 # Unmanned plan model (plan model v3) — Phase 5
 
-- Status: **draft, for review** (2026-12-13). No code is written until this spec is approved.
-  Kevin answered Q1–Q5 on 2026-12-13 (see [Decisions](#decisions-2026-12-13)).
+- Status: **approved** (Turnpoint #3, merged 2026-12-13). Kevin answered Q1–Q5 on 2026-12-13 (see
+  [Decisions](#decisions-2026-12-13)). Slice 1 (catalog and model) is decision 0020.
 - Phase: 5, unmanned plan model (decision 0018; accelerated by decision 0019)
 - Extends: [`plan-model.md`](plan-model.md) (v0–v2), [`scenario-format.md`](scenario-format.md),
   [`route-schema.md`](route-schema.md)
