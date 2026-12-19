@@ -7,9 +7,10 @@ or tiles modules (decision 0003).
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import shapefile
 from fastapi import APIRouter, HTTPException, Response
@@ -21,6 +22,13 @@ from turnpoint.aero import list_airports_near as _list_airports_near
 from turnpoint.aero import list_class_airspace_near as _list_class_airspace_near
 from turnpoint.core import fidelity_report_dict, meta
 from turnpoint.core.route import Turnpoint
+from turnpoint.core.uncrewed import (
+    comms_plan_from_list,
+    contingency_point_from_dict,
+    envelope_from_dict,
+    lost_link_from_dict,
+    site_from_dict,
+)
 from turnpoint.formats import get_importer as _get_importer
 from turnpoint.formats import list_importers as _list_importers
 from turnpoint.products import build_route_card as _build_route_card
@@ -52,6 +60,7 @@ class TurnpointIn(BaseModel):
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
     altitude_ft: float | None = None
+    action: Literal["deliver"] | None = None
 
 
 class PlanCreate(BaseModel):
@@ -84,7 +93,14 @@ def _plan_response(plan_id: str) -> dict[str, Any]:
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     legs = _store.to_route(plan_id).legs()
-    return {"plan": asdict(plan), "legs": [leg.__dict__ for leg in legs], "meta": meta()}
+    return {"plan": asdict(plan), "legs": [leg.__dict__ for leg in legs], "meta": _plan_meta(plan)}
+
+
+def _plan_meta(plan: Any) -> dict[str, Any]:
+    """meta(), naming the vehicle catalog version when the plan uses one."""
+    if plan.vehicle_class_id is None:
+        return meta()
+    return meta(vehicle_catalog_version=_store.catalog.catalog_version)
 
 
 def _resolve_data_path(name: str) -> Path:
@@ -100,7 +116,9 @@ def _resolve_data_path(name: str) -> Path:
 
 @router.post("/plans", status_code=201)
 def create_plan(body: PlanCreate) -> dict[str, Any]:
-    turnpoints = [Turnpoint(tp.name, tp.lat, tp.lon, tp.altitude_ft) for tp in body.turnpoints]
+    turnpoints = [
+        Turnpoint(tp.name, tp.lat, tp.lon, tp.altitude_ft, tp.action) for tp in body.turnpoints
+    ]
     try:
         plan = _store.create_plan(body.name, turnpoints, actor=body.actor, tool_call="create_plan")
     except ValueError as exc:
@@ -116,6 +134,182 @@ def list_plans() -> dict[str, Any]:
 @router.get("/plans/{plan_id}")
 def get_plan(plan_id: str) -> dict[str, Any]:
     return _plan_response(plan_id)
+
+
+# -- uncrewed plan elements (plan model v3; docs/specs/unmanned-plan-model.md
+# section 3, decision 0020). Mirrors the MCP tools of the same names; bodies
+# use the wire shapes in docs/specs/route-schema.md, parsed strictly.
+
+
+class VehicleSet(BaseModel):
+    vehicle_class_id: str | None
+    payload_lb: float | None = None
+    actor: str
+
+
+class LaunchRecoverySet(BaseModel):
+    launch: dict[str, Any] | None
+    recovery: dict[str, Any] | None
+    actor: str
+
+
+class EnvelopeSet(BaseModel):
+    envelope: dict[str, Any] | None
+    actor: str
+
+
+class DepartureSet(BaseModel):
+    departure_min: float | None
+    actor: str
+
+
+class ContingencyAdd(BaseModel):
+    point: dict[str, Any]
+    actor: str
+
+
+class LostLinkSet(BaseModel):
+    lost_link: dict[str, Any] | None
+    actor: str
+
+
+class CommsPlanSet(BaseModel):
+    comms_plan: list[dict[str, Any]]
+    actor: str
+
+
+def _uncrewed(plan_id: str, mutate: Callable[[], Any]) -> dict[str, Any]:
+    """Run one store mutation, mapping bad input to 400 and unknown ids to 404."""
+    try:
+        mutate()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _plan_response(plan_id)
+
+
+def _opt(parse: Callable[[Any], Any], d: Any) -> Any:
+    return None if d is None else parse(d)
+
+
+@router.get("/vehicles")
+def list_vehicle_classes() -> dict[str, Any]:
+    cat = _store.catalog
+    return {
+        "vehicle_classes": [asdict(vc) for vc in cat.classes],
+        "meta": meta(vehicle_catalog_version=cat.catalog_version),
+    }
+
+
+@router.get("/vehicles/{vehicle_class_id}")
+def get_vehicle_class(vehicle_class_id: str) -> dict[str, Any]:
+    cat = _store.catalog
+    try:
+        vc = cat.get(vehicle_class_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"vehicle_class": asdict(vc), "meta": meta(vehicle_catalog_version=cat.catalog_version)}
+
+
+@router.put("/plans/{plan_id}/vehicle")
+def set_plan_vehicle(plan_id: str, body: VehicleSet) -> dict[str, Any]:
+    return _uncrewed(
+        plan_id,
+        lambda: _store.set_vehicle(
+            plan_id,
+            body.vehicle_class_id,
+            body.payload_lb,
+            actor=body.actor,
+            tool_call="set_plan_vehicle",
+        ),
+    )
+
+
+@router.put("/plans/{plan_id}/launch-recovery")
+def set_plan_launch_recovery(plan_id: str, body: LaunchRecoverySet) -> dict[str, Any]:
+    return _uncrewed(
+        plan_id,
+        lambda: _store.set_launch_recovery(
+            plan_id,
+            _opt(site_from_dict, body.launch),
+            _opt(site_from_dict, body.recovery),
+            actor=body.actor,
+            tool_call="set_plan_launch_recovery",
+        ),
+    )
+
+
+@router.put("/plans/{plan_id}/envelope")
+def set_plan_envelope(plan_id: str, body: EnvelopeSet) -> dict[str, Any]:
+    return _uncrewed(
+        plan_id,
+        lambda: _store.set_envelope(
+            plan_id,
+            _opt(envelope_from_dict, body.envelope),
+            actor=body.actor,
+            tool_call="set_plan_envelope",
+        ),
+    )
+
+
+@router.put("/plans/{plan_id}/departure")
+def set_plan_departure(plan_id: str, body: DepartureSet) -> dict[str, Any]:
+    return _uncrewed(
+        plan_id,
+        lambda: _store.set_departure(
+            plan_id, body.departure_min, actor=body.actor, tool_call="set_plan_departure"
+        ),
+    )
+
+
+@router.post("/plans/{plan_id}/contingency-points")
+def add_contingency_point(plan_id: str, body: ContingencyAdd) -> dict[str, Any]:
+    return _uncrewed(
+        plan_id,
+        lambda: _store.add_contingency_point(
+            plan_id,
+            contingency_point_from_dict(body.point),
+            actor=body.actor,
+            tool_call="add_contingency_point",
+        ),
+    )
+
+
+@router.delete("/plans/{plan_id}/contingency-points/{name}")
+def remove_contingency_point(plan_id: str, name: str, actor: str) -> dict[str, Any]:
+    return _uncrewed(
+        plan_id,
+        lambda: _store.remove_contingency_point(
+            plan_id, name, actor=actor, tool_call="remove_contingency_point"
+        ),
+    )
+
+
+@router.put("/plans/{plan_id}/lost-link")
+def set_lost_link_behavior(plan_id: str, body: LostLinkSet) -> dict[str, Any]:
+    return _uncrewed(
+        plan_id,
+        lambda: _store.set_lost_link(
+            plan_id,
+            _opt(lost_link_from_dict, body.lost_link),
+            actor=body.actor,
+            tool_call="set_lost_link_behavior",
+        ),
+    )
+
+
+@router.put("/plans/{plan_id}/comms-plan")
+def set_comms_plan(plan_id: str, body: CommsPlanSet) -> dict[str, Any]:
+    return _uncrewed(
+        plan_id,
+        lambda: _store.set_comms_plan(
+            plan_id,
+            list(comms_plan_from_list(body.comms_plan)),
+            actor=body.actor,
+            tool_call="set_comms_plan",
+        ),
+    )
 
 
 @router.get("/plans/{plan_id}/route-card.pdf")
